@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adventure Builder — Online</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, sans-serif;
+    background: #12151d; color: #e8ecf4;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 24px; }
+  h1 { color: #4f8cff; margin: 0 0 4px; }
+  .sub { color: #8b95a8; font-size: 14px; margin-bottom: 24px; }
+  .card {
+    background: #252b3a; border: 1px solid #333c52;
+    border-radius: 12px; padding: 20px; margin-bottom: 16px;
+  }
+  input, textarea {
+    width: 100%; padding: 12px; margin: 6px 0 12px;
+    background: #1b1f2a; color: #e8ecf4;
+    border: 1px solid #3a4359; border-radius: 8px;
+    font-size: 15px; font-family: inherit;
+  }
+  textarea { resize: vertical; min-height: 70px; }
+  button {
+    padding: 10px 18px; margin: 4px 4px 4px 0;
+    background: #4f8cff; color: #fff; border: none;
+    border-radius: 8px; font-size: 14px; font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.1); }
+  button.secondary { background: #333c52; }
+  button.danger { background: #ff5c7a; color: #1b1f2a; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row input { flex: 1; margin: 0; }
+  .hidden { display: none; }
+  .post {
+    background: #2f374b; padding: 12px 14px; border-radius: 8px;
+    margin: 8px 0;
+  }
+  .post .meta { color: #8b95a8; font-size: 12px; margin-bottom: 6px; }
+  .post .content { font-size: 15px; white-space: pre-wrap; }
+  .balance {
+    font-size: 32px; font-weight: 700; color: #ffb84f;
+  }
+  .msg { padding: 10px; border-radius: 8px; margin: 8px 0; font-size: 14px; }
+  .msg.err { background: #4a1f2a; color: #ffb8c6; }
+  .msg.ok { background: #1f4a2f; color: #b8ffd0; }
+  #auth-view, #main-view { }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tab {
+    padding: 8px 16px; background: #333c52; border-radius: 8px;
+    cursor: pointer; font-size: 14px;
+  }
+  .tab.active { background: #4f8cff; color: #fff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>🏗️ Adventure Builder Online</h1>
+  <p class="sub">Accounts · Feed · Currency · Admin</p>
+
+  <!-- ============ AUTH VIEW ============ -->
+  <div id="auth-view">
+    <div class="card">
+      <h2 id="auth-title" style="margin-top:0;">Log in</h2>
+      <input id="auth-email" type="email" placeholder="Email">
+      <input id="auth-password" type="password" placeholder="Password">
+      <button id="auth-submit">Log in</button>
+      <button id="auth-toggle" class="secondary">Switch to Sign up</button>
+      <div id="auth-msg"></div>
+    </div>
+  </div>
+
+  <!-- ============ MAIN VIEW ============ -->
+  <div id="main-view" class="hidden">
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <div>
+          <div style="font-size:12px;color:#8b95a8;">Logged in as</div>
+          <div id="user-email" style="font-weight:600;"></div>
+        </div>
+        <button id="logout-btn" class="secondary">Log out</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="font-size:12px;color:#8b95a8;">Wallet</div>
+      <div class="balance" id="wallet-balance">—</div>
+      <button id="refresh-wallet" class="secondary">Refresh</button>
+    </div>
+
+    <div class="tabs">
+      <div class="tab active" data-tab="feed">Feed</div>
+      <div class="tab" data-tab="admin">Admin</div>
+    </div>
+
+    <!-- FEED -->
+    <div id="feed-tab">
+      <div class="card">
+        <textarea id="post-content" placeholder="Share an achievement or update…"></textarea>
+        <button id="post-btn">Post</button>
+        <div id="feed-msg"></div>
+      </div>
+      <div id="feed-list"></div>
+    </div>
+
+    <!-- ADMIN -->
+    <div id="admin-tab" class="hidden">
+      <div class="card">
+        <h3 style="margin-top:0;">Admin panel</h3>
+        <p style="color:#8b95a8;font-size:13px;">
+          Only visible if your account is in the <code>admins</code> table.
+        </p>
+        <input id="grant-user" placeholder="User ID">
+        <input id="grant-amount" type="number" placeholder="Amount">
+        <button id="grant-btn">Grant currency</button>
+        <div id="admin-msg"></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script type="module">
+import { createClient } from 'https://esm.sh/@neon/neon-js';
+
+// ============================================================
+//  NEON CONFIG — your real URLs
+// ============================================================
+const AUTH_URL = 'https://ep-red-tree-blr6ac6o.neonauth.c-17.us-east-1.aws.neon.tech/neondb/auth';
+const DATA_API_URL = 'https://ep-red-tree-blr6ac6o.apirest.c-17.us-east-1.aws.neon.tech/neondb/rest/v1';
+
+const client = createClient({
+  auth: { url: AUTH_URL },
+  dataApi: { url: DATA_API_URL },
+});
+
+// ============================================================
+//  Helpers
+// ============================================================
+const $ = (id) => document.getElementById(id);
+
+function showMsg(id, text, kind = 'err') {
+  const el = $(id);
+  el.innerHTML = `<div class="msg ${kind}">${text}</div>`;
+  setTimeout(() => { if (el.innerHTML.includes(text)) el.innerHTML = ''; }, 6000);
+}
+
+let signupMode = false;
+
+// ============================================================
+//  AUTH
+// ============================================================
+$('auth-toggle').onclick = () => {
+  signupMode = !signupMode;
+  $('auth-title').textContent = signupMode ? 'Sign up' : 'Log in';
+  $('auth-submit').textContent = signupMode ? 'Sign up' : 'Log in';
+  $('auth-toggle').textContent = signupMode ? 'Switch to Log in' : 'Switch to Sign up';
+};
+
+$('auth-submit').onclick = async () => {
+  const email = $('auth-email').value.trim();
+  const password = $('auth-password').value;
+  if (!email || !password) return showMsg('auth-msg', 'Email and password required');
+
+  try {
+    if (signupMode) {
+      const res = await client.auth.signUp.email({ email, password, name: email.split('@')[0] });
+      if (res.error) throw new Error(res.error.message || 'Sign up failed');
+      showMsg('auth-msg', 'Account created! Logging you in…', 'ok');
+    } else {
+      const res = await client.auth.signIn.email({ email, password });
+      if (res.error) throw new Error(res.error.message || 'Login failed');
+    }
+    await onLoggedIn();
+  } catch (e) {
+    showMsg('auth-msg', e.message);
+  }
+};
+
+$('logout-btn').onclick = async () => {
+  await client.auth.signOut();
+  location.reload();
+};
+
+async function onLoggedIn() {
+  const { data } = await client.auth.getSession();
+  if (!data?.session) return showMsg('auth-msg', 'No session — try logging in again');
+  $('auth-view').classList.add('hidden');
+  $('main-view').classList.remove('hidden');
+  $('user-email').textContent = data.session.user?.email || 'unknown';
+  await loadWallet();
+  await loadFeed();
+  await checkAdmin();
+}
+
+// ============================================================
+//  WALLET
+// ============================================================
+async function loadWallet() {
+  try {
+    const { data } = await client.from('wallets').select('balance').single();
+    $('wallet-balance').textContent = data?.balance ?? 0;
+  } catch (e) {
+    $('wallet-balance').textContent = '—';
+    console.warn('wallet load failed', e);
+  }
+}
+$('refresh-wallet').onclick = loadWallet;
+
+// ============================================================
+//  FEED
+// ============================================================
+async function loadFeed() {
+  try {
+    const { data } = await client
+      .from('posts')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(50);
+    const list = $('feed-list');
+    if (!data || data.length === 0) {
+      list.innerHTML = '<div class="card" style="color:#8b95a8;">No posts yet.</div>';
+      return;
+    }
+    list.innerHTML = data.map(p => `
+      <div class="post">
+        <div class="meta">${p.user_id?.slice(0, 8) || 'anon'} · ${new Date(p.created_at).toLocaleString()}</div>
+        <div class="content">${escapeHtml(p.content)}</div>
+      </div>
+    `).join('');
+  } catch (e) {
+    console.warn('feed load failed', e);
+  }
+}
+
+$('post-btn').onclick = async () => {
+  const content = $('post-content').value.trim();
+  if (!content) return showMsg('feed-msg', 'Write something first');
+  try {
+    const { data } = await client.auth.getSession();
+    const userId = data?.session?.user?.id;
+    if (!userId) return showMsg('feed-msg', 'Not logged in');
+
+    const res = await client.from('posts').insert({
+      content,
+      user_id: userId,
+    });
+    if (res.error) throw new Error(res.error.message);
+    $('post-content').value = '';
+    await loadFeed();
+    showMsg('feed-msg', 'Posted!', 'ok');
+  } catch (e) {
+    showMsg('feed-msg', e.message);
+  }
+};
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+
+// ============================================================
+//  ADMIN
+// ============================================================
+async function checkAdmin() {
+  try {
+    const { data } = await client.from('admins').select('*').single();
+    if (data) {
+      $('admin-tab').classList.remove('hidden');
+    }
+  } catch {
+    // not admin — hide tab
+  }
+}
+
+$('grant-btn').onclick = async () => {
+  const userId = $('grant-user').value.trim();
+  const amount = parseInt($('grant-amount').value, 10);
+  if (!userId || !Number.isFinite(amount)) {
+    return showMsg('admin-msg', 'User ID and amount required');
+  }
+  try {
+    // Read current balance, then update
+    const { data: existing } = await client
+      .from('wallets').select('balance').eq('user_id', userId).single();
+    const newBalance = (existing?.balance || 0) + amount;
+
+    const res = await client.from('wallets').update({ balance: newBalance }).eq('user_id', userId);
+    if (res.error) throw new Error(res.error.message);
+    showMsg('admin-msg', `Granted ${amount} to ${userId}`, 'ok');
+  } catch (e) {
+    showMsg('admin-msg', e.message);
+  }
+};
+
+// ============================================================
+//  TABS
+// ============================================================
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.onclick = () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    $('feed-tab').classList.toggle('hidden', tab.dataset.tab !== 'feed');
+    $('admin-tab').classList.toggle('hidden', tab.dataset.tab !== 'admin');
+  };
+});
+
+// ============================================================
+//  BOOT — check if already logged in
+// ============================================================
+(async () => {
+  try {
+    const { data } = await client.auth.getSession();
+    if (data?.session) await onLoggedIn();
+  } catch (e) {
+    console.warn('boot check failed', e);
+  }
+})();
+</script>
+</body>
+</html>
